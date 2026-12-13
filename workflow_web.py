@@ -1,10 +1,8 @@
-import asyncio
 from datetime import timedelta
 
-from pydantic import BaseModel
-
-import mistralai.workflows as workflows
+from mistralai import workflows
 from mistralai.workflows import workflow
+from pydantic import BaseModel
 
 
 class DeliveryRequest(BaseModel):
@@ -88,7 +86,7 @@ class StudioWebDeliveryWorkflow:
                 lambda: self.decision is not None,
                 timeout=timedelta(hours=24),
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return {"status": "review_timeout", "report": report, "qa_report": qa_report}
         decision = self.decision
         if decision is None or not decision.approved:

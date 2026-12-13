@@ -9,7 +9,7 @@ if not os.environ.get("MISTRAL_API_KEY"):
 
 import asyncio
 
-import mistralai.workflows as workflows
+from mistralai import workflows
 
 from workflow_web import StudioWebDeliveryWorkflow
 
