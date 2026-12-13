@@ -1,0 +1,24 @@
+# Propriétaire par défaut du dépôt
+* @PyroStars-UY
+
+# Verrouillage de la CI, des modèles et du fichier CODEOWNERS lui-même
+/.github/ @PyroStars-UY
+
+# Verrouillage des hooks Git locaux et des règles d'ingénierie
+/.githooks/ @PyroStars-UY
+/AGENTS.md @PyroStars-UY
+/.gitattributes @PyroStars-UY
+/Makefile @PyroStars-UY
+
+# Configurations d'analyse statique, formatage et tests (anti reward-hacking)
+phpstan.neon @PyroStars-UY
+phpstan.neon.dist @PyroStars-UY
+.php-cs-fixer.php @PyroStars-UY
+.php-cs-fixer.dist.php @PyroStars-UY
+phpunit.xml @PyroStars-UY
+phpunit.xml.dist @PyroStars-UY
+eslint.config.js @PyroStars-UY
+eslint.config.mjs @PyroStars-UY
+eslint.config.cjs @PyroStars-UY
+composer.json @PyroStars-UY
+package.json @PyroStars-UY

@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Se placer à la racine du dépôt Git pour garantir la cohérence des chemins
+REPO_ROOT=$(git rev-parse --show-toplevel)
+cd "$REPO_ROOT"
+
+# Ne rien faire uniquement si l'index est totalement vide (les suppressions seules restent testées)
+git diff --cached --quiet && exit 0
+
+# Garantir que le répertoire de travail testé correspond exactement à l'index commité
+if ! git diff --quiet; then
+  echo "ERREUR : des modifications suivies non indexées sont présentes. Indexez-les ou utilisez git stash avant de commiter." >&2
+  exit 1
+fi
+
+if [ -n "$(git ls-files --others --exclude-standard)" ]; then
+  echo "ERREUR : des fichiers non suivis sont présents. Indexez-les, ignorez-les via .gitignore ou mettez-les de côté." >&2
+  exit 1
+fi
+
+IS_SYMFONY=0
+if [ -f "symfony.lock" ] || [ -f "bin/console" ]; then
+  IS_SYMFONY=1
+fi
+
+refuse() {
+  echo "ERREUR : fichier sensible détecté dans l'index : $1" >&2
+  exit 1
+}
+
+# 1. Blocage des fichiers sensibles (y compris renommages R, changements de type T et noms accentués via -z)
+while IFS= read -r -d '' file; do
+  base="${file##*/}"
+
+  case "$base" in
+    .env.example|.env.dist)
+      ;;
+    .env|.env.dev|.env.test)
+      if [ "$IS_SYMFONY" -eq 0 ]; then
+        refuse "$file"
+      fi
+      ;;
+    .env.*|*.pem|*.key)
+      refuse "$file"
+      ;;
+    *.pub)
+      ;;
+    *id_rsa*|*id_ed25519*)
+      refuse "$file"
+      ;;
+  esac
+
+  case "/$file" in
+    */config/secrets/*.decrypt.private.php)
+      refuse "$file"
+      ;;
+    */config/secrets/*)
+      ;;
+    */secrets/*)
+      refuse "$file"
+      ;;
+  esac
+done < <(git diff --cached --name-only -z --diff-filter=ACMRT)
+
+# Scan des secrets sur l'index avec la commande Gitleaks non dépréciée (>= 8.19)
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --no-banner
+fi
+
+# 2. Projet PHP / Symfony : PHP-CS-Fixer, PHPStan et PHPUnit obligatoires
+HAS_PHP=0
+if [ -f "composer.json" ] || find . \
+  \( -path "./.git" -o -path "./vendor" -o -path "./node_modules" -o -path "./var" -o -path "./.next" -o -path "./build" -o -path "./dist" \) -prune -o \
+  -type f -name "*.php" -print -quit | grep -q .; then
+  HAS_PHP=1
+fi
+
+if [ "$HAS_PHP" -eq 1 ]; then
+  find . \
+    \( -path "./.git" -o -path "./vendor" -o -path "./node_modules" -o -path "./var" -o -path "./.next" -o -path "./build" -o -path "./dist" \) -prune -o \
+    -type f -name "*.php" -print0 | xargs -0 -r -n1 php -l
+
+  if [ ! -x "vendor/bin/php-cs-fixer" ]; then
+    echo "ERREUR : vendor/bin/php-cs-fixer est introuvable. Installez-le avant de commiter." >&2
+    exit 1
+  fi
+
+  if [ ! -x "vendor/bin/phpstan" ]; then
+    echo "ERREUR : vendor/bin/phpstan est introuvable. Installez-le avant de commiter." >&2
+    exit 1
+  fi
+
+  if [ ! -x "vendor/bin/phpunit" ]; then
+    echo "ERREUR : vendor/bin/phpunit est introuvable. Installez-le avant de commiter." >&2
+    exit 1
+  fi
+
+  vendor/bin/php-cs-fixer fix --dry-run --diff
+  vendor/bin/phpstan analyse --no-progress
+  vendor/bin/phpunit
+fi
+
+# 3. Projet Node.js / Next.js : ESLint et script test obligatoires sur chaque package.json
+mapfile -d '' PACKAGE_FILES < <(
+  find . \
+    \( -path "./.git" -o -path "./vendor" -o -path "./node_modules" -o -path "./var" -o -path "./.next" -o -path "./build" -o -path "./dist" \) -prune -o \
+    -type f -name "package.json" -print0
+)
+
+for pkg_file in "${PACKAGE_FILES[@]}"; do
+  pkg_dir=$(dirname "$pkg_file")
+
+  (
+    cd "$pkg_dir"
+
+    ESLINT_BIN=""
+    if [ -x "node_modules/.bin/eslint" ]; then
+      ESLINT_BIN="./node_modules/.bin/eslint"
+    elif [ -x "$REPO_ROOT/node_modules/.bin/eslint" ]; then
+      ESLINT_BIN="$REPO_ROOT/node_modules/.bin/eslint"
+    elif command -v eslint >/dev/null 2>&1; then
+      ESLINT_BIN="eslint"
+    else
+      echo "ERREUR : ESLint est introuvable pour $pkg_file. Installez-le avant de commiter." >&2
+      exit 1
+    fi
+
+    if node -e 'const p = require("./package.json"); process.exit(p.scripts && typeof p.scripts.lint === "string" && p.scripts.lint.trim() !== "" ? 0 : 1)'; then
+      npm run lint
+    else
+      "$ESLINT_BIN" .
+    fi
+
+    TEST_SCRIPT=$(node -e '
+      const p = require("./package.json");
+      const t = p.scripts && typeof p.scripts.test === "string" ? p.scripts.test.trim() : "";
+      if (!t || t.includes("no test specified")) process.exit(1);
+      process.stdout.write(t);
+    ' || true)
+
+    if [ -z "$TEST_SCRIPT" ]; then
+      echo "ERREUR : aucun script test valide n est defini dans $pkg_file." >&2
+      exit 1
+    fi
+
+    if [[ "$TEST_SCRIPT" == *"jest"* || "$TEST_SCRIPT" == *"react-scripts"* ]]; then
+      CI=true npm test -- --watchAll=false
+    elif [[ "$TEST_SCRIPT" == *"vitest"* ]]; then
+      CI=true npm test -- --run
+    else
+      CI=true npm test
+    fi
+  )
+done

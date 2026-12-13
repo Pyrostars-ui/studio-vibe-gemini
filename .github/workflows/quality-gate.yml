@@ -1,0 +1,312 @@
+name: Quality Gate
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    name: Détection des stacks
+    runs-on: ubuntu-latest
+    outputs:
+      has_php: ${{ steps.stacks.outputs.has_php }}
+      has_node: ${{ steps.stacks.outputs.has_node }}
+      node_version_file: ${{ steps.stacks.outputs.node_version_file }}
+    steps:
+      - name: Checkout dépôt
+        uses: actions/checkout@v6
+
+      - name: Détecter PHP et Node.js
+        id: stacks
+        run: |
+          set -euo pipefail
+
+          if [ -f "composer.json" ] || find . \
+            \( -path "./.git" -o -path "./vendor" -o -path "./node_modules" -o -path "./var" -o -path "./.next" -o -path "./build" -o -path "./dist" \) -prune -o \
+            -type f -name "*.php" -print -quit | grep -q .; then
+            echo "has_php=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_php=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if find . \
+            \( -path "./.git" -o -path "./vendor" -o -path "./node_modules" -o -path "./var" -o -path "./.next" -o -path "./build" -o -path "./dist" \) -prune -o \
+            -type f -name "package.json" -print -quit | grep -q .; then
+            echo "has_node=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_node=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          VERSION_FILE=$(find . \
+            \( -path "./.git" -o -path "./vendor" -o -path "./node_modules" -o -path "./var" -o -path "./.next" -o -path "./build" -o -path "./dist" \) -prune -o \
+            -type f \( -name ".nvmrc" -o -name ".node-version" \) -print -quit)
+          echo "node_version_file=$VERSION_FILE" >> "$GITHUB_OUTPUT"
+
+  security-and-secrets:
+    name: Secrets & Audit Dépendances
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout dépôt
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Scan secrets (Gitleaks)
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Passer pull-requests à write et cette variable à true pour commenter directement sur les PR.
+          GITLEAKS_ENABLE_COMMENTS: "false"
+          # Décommenter sur un dépôt d'organisation :
+          # GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+      - name: Audit dépendances PHP (Composer lock)
+        if: hashFiles('composer.lock') != ''
+        run: composer audit --locked
+
+      - name: Audit dépendances JS (npm)
+        run: |
+          set -euo pipefail
+          mapfile -d '' LOCK_FILES < <(
+            find . \
+              \( -path "./.git" -o -path "./vendor" -o -path "./node_modules" -o -path "./var" -o -path "./.next" -o -path "./build" -o -path "./dist" \) -prune -o \
+              -type f -name "package-lock.json" -print0
+          )
+          for lock_file in "${LOCK_FILES[@]}"; do
+            lock_dir=$(dirname "$lock_file")
+            echo "Audit npm dans $lock_dir"
+            (cd "$lock_dir" && npm audit --audit-level=high)
+          done
+
+  php-quality:
+    name: PHP / Symfony (PHP-CS-Fixer, PHPStan, PHPUnit & Build)
+    needs: detect
+    if: needs.detect.outputs.has_php == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: app
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app -d app"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # Base nommée app pour rester propre avec le suffixe Doctrine _test en environnement de test.
+      DATABASE_URL: "postgresql://app:app@127.0.0.1:5432/app?serverVersion=16&charset=utf8"
+    steps:
+      - name: Checkout dépôt
+        uses: actions/checkout@v6
+
+      - name: Installer PHP et Composer (adaptatif)
+        uses: shivammathur/setup-php@v2
+        with:
+          extensions: mbstring, xml, intl, pdo_pgsql
+          coverage: none
+
+      - name: Installer les dépendances Composer
+        if: hashFiles('composer.json') != ''
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Préparer le schéma PostgreSQL de test (Symfony / Doctrine si présent)
+        if: hashFiles('bin/console') != ''
+        env:
+          APP_ENV: test
+          APP_SECRET: "ci-test-secret-placeholder-change-me"
+        run: |
+          set -euo pipefail
+          if php bin/console list doctrine --env=test >/dev/null 2>&1; then
+            php bin/console doctrine:database:create --if-not-exists --env=test
+            if [ -d "migrations" ] && find migrations -type f -name "*.php" -print -quit | grep -q .; then
+              php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration --env=test
+            else
+              php bin/console doctrine:schema:update --force --env=test
+            fi
+          fi
+
+      - name: Vérifier et exécuter PHP-CS-Fixer, PHPStan et PHPUnit (obligatoires)
+        env:
+          APP_ENV: test
+          APP_SECRET: "ci-test-secret-placeholder-change-me"
+        run: |
+          set -euo pipefail
+
+          find . \
+            \( -path "./.git" -o -path "./vendor" -o -path "./node_modules" -o -path "./var" -o -path "./.next" -o -path "./build" -o -path "./dist" \) -prune -o \
+            -type f -name "*.php" -print0 | xargs -0 -r -n1 php -l
+
+          if [ ! -x "vendor/bin/php-cs-fixer" ]; then
+            echo "ERREUR : vendor/bin/php-cs-fixer est introuvable. Installez-le avant validation." >&2
+            exit 1
+          fi
+
+          if [ ! -x "vendor/bin/phpstan" ]; then
+            echo "ERREUR : vendor/bin/phpstan est introuvable. Installez-le avant validation." >&2
+            exit 1
+          fi
+
+          if [ ! -x "vendor/bin/phpunit" ]; then
+            echo "ERREUR : vendor/bin/phpunit est introuvable. Installez-le avant validation." >&2
+            exit 1
+          fi
+
+          vendor/bin/php-cs-fixer fix --dry-run --diff
+          vendor/bin/phpstan analyse --no-progress
+          vendor/bin/phpunit
+
+      - name: Vérifier le build applicatif Symfony (cache & conteneur prod)
+        if: hashFiles('bin/console') != ''
+        env:
+          APP_ENV: prod
+          APP_DEBUG: "0"
+          APP_SECRET: "ci-build-secret-placeholder-change-me"
+        run: |
+          set -euo pipefail
+          php bin/console cache:warmup --env=prod --no-debug
+
+  node-quality:
+    name: Node.js / Next.js (ESLint, Tests & Build)
+    needs: detect
+    if: needs.detect.outputs.has_node == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dépôt
+        uses: actions/checkout@v6
+
+      - name: Installer Node.js avec .nvmrc ou .node-version si présent
+        if: needs.detect.outputs.node_version_file != ''
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ needs.detect.outputs.node_version_file }}
+
+      - name: Installer Node.js (version par défaut si pas de fichier de version)
+        if: needs.detect.outputs.node_version_file == ''
+        uses: actions/setup-node@v7
+
+      - name: Vérifier ESLint, les tests et le build sur chaque projet Node.js
+        run: |
+          set -euo pipefail
+          REPO_ROOT=$(pwd)
+
+          mapfile -d '' PACKAGE_FILES < <(
+            find . \
+              \( -path "./.git" -o -path "./vendor" -o -path "./node_modules" -o -path "./var" -o -path "./.next" -o -path "./build" -o -path "./dist" \) -prune -o \
+              -type f -name "package.json" -print0
+          )
+
+          for pkg_file in "${PACKAGE_FILES[@]}"; do
+            pkg_dir=$(dirname "$pkg_file")
+            echo "=== Contrôle Node.js dans $pkg_dir ==="
+
+            (
+              cd "$pkg_dir"
+
+              if [ -f "package-lock.json" ]; then
+                npm ci
+              else
+                npm install
+              fi
+
+              ESLINT_BIN=""
+              if [ -x "node_modules/.bin/eslint" ]; then
+                ESLINT_BIN="./node_modules/.bin/eslint"
+              elif [ -x "$REPO_ROOT/node_modules/.bin/eslint" ]; then
+                ESLINT_BIN="$REPO_ROOT/node_modules/.bin/eslint"
+              elif command -v eslint >/dev/null 2>&1; then
+                ESLINT_BIN="eslint"
+              else
+                echo "ERREUR : ESLint est introuvable pour $pkg_file. Installez-le avant validation." >&2
+                exit 1
+              fi
+
+              if node -e 'const p = require("./package.json"); process.exit(p.scripts && typeof p.scripts.lint === "string" && p.scripts.lint.trim() !== "" ? 0 : 1)'; then
+                npm run lint
+              else
+                "$ESLINT_BIN" .
+              fi
+
+              TEST_SCRIPT=$(node -e '
+                const p = require("./package.json");
+                const t = p.scripts && typeof p.scripts.test === "string" ? p.scripts.test.trim() : "";
+                if (!t || t.includes("no test specified")) process.exit(1);
+                process.stdout.write(t);
+              ' || true)
+
+              if [ -z "$TEST_SCRIPT" ]; then
+                echo "ERREUR : aucun script test valide n est defini dans $pkg_file." >&2
+                exit 1
+              fi
+
+              if [[ "$TEST_SCRIPT" == *"jest"* || "$TEST_SCRIPT" == *"react-scripts"* ]]; then
+                CI=true npm test -- --watchAll=false
+              elif [[ "$TEST_SCRIPT" == *"vitest"* ]]; then
+                CI=true npm test -- --run
+              else
+                CI=true npm test
+              fi
+
+              HAS_BUILD=$(node -e 'const p = require("./package.json"); console.log(p.scripts && typeof p.scripts.build === "string" && p.scripts.build.trim() !== "" ? "1" : "0")')
+              IS_NEXT=$(node -e 'const p = require("./package.json"); const deps = Object.assign({}, p.dependencies, p.devDependencies); console.log(deps.next ? "1" : "0")')
+
+              if [ "$HAS_BUILD" = "1" ]; then
+                npm run build
+              elif [ "$IS_NEXT" = "1" ]; then
+                echo "ERREUR : dépendance next détectée sans script build valide dans $pkg_file." >&2
+                exit 1
+              fi
+            )
+          done
+
+  quality-gate-verdict:
+    name: Quality Gate (Verdict)
+    needs: [detect, security-and-secrets, php-quality, node-quality]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vérifier l'état final de tous les contrôles
+        env:
+          DETECT_RESULT: ${{ needs.detect.result }}
+          SECURITY_RESULT: ${{ needs.security-and-secrets.result }}
+          PHP_RESULT: ${{ needs.php-quality.result }}
+          NODE_RESULT: ${{ needs.node-quality.result }}
+          HAS_PHP: ${{ needs.detect.outputs.has_php }}
+          HAS_NODE: ${{ needs.detect.outputs.has_node }}
+        run: |
+          set -euo pipefail
+
+          if [ "$DETECT_RESULT" != "success" ]; then
+            echo "ERREUR : le job detect n'a pas réussi ($DETECT_RESULT)." >&2
+            exit 1
+          fi
+
+          if [ "$SECURITY_RESULT" != "success" ]; then
+            echo "ERREUR : le job security-and-secrets n'a pas réussi ($SECURITY_RESULT)." >&2
+            exit 1
+          fi
+
+          if [ "$HAS_PHP" = "true" ] && [ "$PHP_RESULT" != "success" ]; then
+            echo "ERREUR : le job php-quality était requis et n'a pas réussi ($PHP_RESULT)." >&2
+            exit 1
+          fi
+
+          if [ "$HAS_NODE" = "true" ] && [ "$NODE_RESULT" != "success" ]; then
+            echo "ERREUR : le job node-quality était requis et n'a pas réussi ($NODE_RESULT)." >&2
+            exit 1
+          fi
+
+          echo "Quality Gate validé."
