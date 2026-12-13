@@ -11,7 +11,7 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
-COPY agent_web.py workflow_web.py worker.py ./
+COPY agent_web.py agent_qa.py workflow_web.py worker.py ./
 COPY .agents/skills/ .agents/skills/
 
 CMD [".venv/bin/python", "worker.py"]
