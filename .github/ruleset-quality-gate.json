@@ -29,6 +29,7 @@
           { "context": "PHP / Symfony (PHP-CS-Fixer, PHPStan, PHPUnit & Build)" },
           { "context": "Node.js / Next.js (ESLint, Tests & Build)" },
           { "context": "Python (Ruff & compile)" },
+          { "context": "E2E Playwright (Chromium)" },
           { "context": "Quality Gate (Verdict)" }
         ]
       }
