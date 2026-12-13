@@ -1,0 +1,19 @@
+.formulaire {
+  max-width: 40rem;
+}
+
+.formulaire__bouton {
+  background-color: var(--pyro-couleur-principale);
+  border-color: var(--pyro-couleur-principale);
+}
+
+.formulaire__erreur {
+  color: #b00020;
+  font-size: 0.875rem;
+  margin-top: 0.25rem;
+}
+
+.formulaire__succes {
+  color: #157347;
+  margin-top: 0.75rem;
+}

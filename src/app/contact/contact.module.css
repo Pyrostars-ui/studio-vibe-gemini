@@ -1,0 +1,7 @@
+.contact__titre {
+  color: var(--pyro-couleur-principale);
+}
+
+.contact__texte {
+  max-width: 46rem;
+}

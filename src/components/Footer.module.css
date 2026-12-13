@@ -1,0 +1,9 @@
+.footer {
+  background-color: var(--pyro-couleur-fond);
+  color: #f5f5f5;
+}
+
+.footer__lien {
+  color: #f5f5f5;
+  text-decoration: underline;
+}

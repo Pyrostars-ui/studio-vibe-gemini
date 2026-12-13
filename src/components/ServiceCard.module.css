@@ -1,0 +1,16 @@
+.carte {
+  border: 1px solid #e5e7eb;
+  transition: box-shadow 0.2s ease-in-out;
+}
+
+.carte:hover {
+  box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.12);
+}
+
+.carte__icone {
+  font-size: 1.75rem;
+}
+
+.carte__titre {
+  color: var(--pyro-couleur-principale);
+}

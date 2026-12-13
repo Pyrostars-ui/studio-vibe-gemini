@@ -1,0 +1,7 @@
+.mentions__titre {
+  color: var(--pyro-couleur-principale);
+}
+
+.mentions__texte {
+  max-width: 46rem;
+}
