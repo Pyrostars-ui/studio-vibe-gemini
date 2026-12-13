@@ -1,0 +1,14 @@
+:root {
+  --pyro-couleur-principale: #d9481c;
+  --pyro-couleur-fond: #0f1115;
+  --pyro-couleur-texte: #1c1e24;
+}
+
+body {
+  color: var(--pyro-couleur-texte);
+  background-color: #ffffff;
+}
+
+a {
+  color: var(--pyro-couleur-principale);
+}

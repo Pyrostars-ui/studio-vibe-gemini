@@ -1,0 +1,17 @@
+.hero {
+  text-align: center;
+}
+
+.hero__titre {
+  color: var(--pyro-couleur-principale);
+}
+
+.hero__sousTitre {
+  max-width: 46rem;
+  margin: 0 auto 1.5rem;
+}
+
+.hero__bouton {
+  background-color: var(--pyro-couleur-principale);
+  border-color: var(--pyro-couleur-principale);
+}

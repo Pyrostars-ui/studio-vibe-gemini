@@ -1,0 +1,7 @@
+.apropos__titre {
+  color: var(--pyro-couleur-principale);
+}
+
+.apropos__texte {
+  max-width: 46rem;
+}

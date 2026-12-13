@@ -1,0 +1,7 @@
+.header {
+  background-color: var(--pyro-couleur-fond);
+}
+
+.header__marque {
+  letter-spacing: 0.04em;
+}
