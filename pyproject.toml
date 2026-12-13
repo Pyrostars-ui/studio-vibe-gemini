@@ -1,0 +1,16 @@
+[project]
+name = "studio-vibe-gemini-web"
+version = "0.1.0"
+description = "Managed Agent (studio-web-agent) + Mistral Workflow (studio-web-delivery-workflow) déployés sur Mistral Cloud"
+requires-python = ">=3.12"
+dependencies = [
+    "mistralai-agents[cloud]>=1.1",
+    "mistralai-workflows>=3.10",
+    "pydantic>=2",
+]
+
+[tool.uv]
+package = false
+
+[tool.mistralai.agents]
+entrypoint = "agent_web:agent"

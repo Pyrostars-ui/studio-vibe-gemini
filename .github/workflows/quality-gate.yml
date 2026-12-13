@@ -17,6 +17,7 @@ jobs:
     outputs:
       has_php: ${{ steps.stacks.outputs.has_php }}
       has_node: ${{ steps.stacks.outputs.has_node }}
+      has_python: ${{ steps.stacks.outputs.has_python }}
       node_version_file: ${{ steps.stacks.outputs.node_version_file }}
     steps:
       - name: Checkout dépôt
@@ -41,6 +42,12 @@ jobs:
             echo "has_node=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_node=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -f "pyproject.toml" ]; then
+            echo "has_python=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_python=false" >> "$GITHUB_OUTPUT"
           fi
 
           VERSION_FILE=$(find . \
@@ -272,9 +279,32 @@ jobs:
             )
           done
 
+  python-quality:
+    name: Python (Ruff & compile)
+    needs: detect
+    if: needs.detect.outputs.has_python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dépôt
+        uses: actions/checkout@v6
+
+      - name: Installer Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Lint (Ruff)
+        run: |
+          pip install ruff
+          ruff check .
+
+      - name: Compilation syntaxique de tous les fichiers Python
+        run: |
+          find . -path "./.git" -prune -o -path "./.venv" -prune -o -type f -name "*.py" -print0             | xargs -0 python -m py_compile
+
   quality-gate-verdict:
     name: Quality Gate (Verdict)
-    needs: [detect, security-and-secrets, php-quality, node-quality]
+    needs: [detect, security-and-secrets, php-quality, node-quality, python-quality]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -284,8 +314,10 @@ jobs:
           SECURITY_RESULT: ${{ needs.security-and-secrets.result }}
           PHP_RESULT: ${{ needs.php-quality.result }}
           NODE_RESULT: ${{ needs.node-quality.result }}
+          PYTHON_RESULT: ${{ needs.python-quality.result }}
           HAS_PHP: ${{ needs.detect.outputs.has_php }}
           HAS_NODE: ${{ needs.detect.outputs.has_node }}
+          HAS_PYTHON: ${{ needs.detect.outputs.has_python }}
         run: |
           set -euo pipefail
 
@@ -306,6 +338,11 @@ jobs:
 
           if [ "$HAS_NODE" = "true" ] && [ "$NODE_RESULT" != "success" ]; then
             echo "ERREUR : le job node-quality était requis et n'a pas réussi ($NODE_RESULT)." >&2
+            exit 1
+          fi
+
+          if [ "$HAS_PYTHON" = "true" ] && [ "$PYTHON_RESULT" != "success" ]; then
+            echo "ERREUR : le job python-quality était requis et n'a pas réussi ($PYTHON_RESULT)." >&2
             exit 1
           fi
 
