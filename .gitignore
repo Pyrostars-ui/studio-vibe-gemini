@@ -60,3 +60,6 @@ Thumbs.db
 __pycache__/
 *.pyc
 .uv/
+
+# --- Prisma (client généré) ---
+src/generated/
